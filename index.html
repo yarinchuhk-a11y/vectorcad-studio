@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VectorCAD Studio — PDF &amp; JPG to AutoCAD DXF Converter</title>
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- PDF.js (UMD build) for direct PDF vector extraction & high-DPI rasterization -->
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- Core CAD Engine Modules (classic scripts so file:// and http:// both work cleanly) -->
+  <script defer src="js/geometry.js"></script>
+  <script defer src="js/raster-tracer.js"></script>
+  <script defer src="js/pdf-extractor.js"></script>
+  <script defer src="js/dxf-exporter.js"></script>
+  <script defer src="js/samples.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Application Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <path d="M3 15h8v6M11 3v12h10"></path>
+            <circle cx="11" cy="15" r="2" fill="currentColor"></circle>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">VectorCAD Studio</span>
+          <span class="brand-sub">PDF / JPG &rarr; AutoCAD DXF</span>
+        </div>
+      </div>
+
+      <div class="file-controls">
+        <input id="fileInput" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.bmp,application/pdf,image/*" hidden />
+        <button id="btnOpenFile" class="btn btn-secondary" title="Open a PDF, JPG, or PNG file">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          Open PDF / Image
+        </button>
+
+        <div id="fileBadge" class="file-badge hidden">
+          <span id="fileNameLabel" class="file-name">drawing.pdf</span>
+          <span id="fileTypeTag" class="tag">PDF</span>
+        </div>
+
+        <div id="pdfPageNav" class="pdf-nav hidden">
+          <button id="btnPrevPage" class="btn-icon" title="Previous Page">&lsaquo;</button>
+          <span id="pdfPageLabel" class="pdf-page-label">Page 1 / 1</span>
+          <button id="btnNextPage" class="btn-icon" title="Next Page">&rsaquo;</button>
+        </div>
+      </div>
+
+      <div class="export-controls">
+        <button id="btnExportSvg" class="btn btn-secondary" disabled title="Export scalable SVG">
+          Export .SVG
+        </button>
+        <button id="btnExportDxf" class="btn btn-primary" disabled title="Download AutoCAD DXF file">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          Download AutoCAD .DXF
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Inspector Sidebar -->
+      <aside class="sidebar">
+        <!-- Section 1: Vectorization Mode -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Conversion Engine</h2>
+          </div>
+          <div class="mode-grid" id="modeSelector">
+            <button class="mode-btn" data-mode="pdf-vector" id="modePdfVector" disabled title="Extract exact lines, curves &amp; text directly from vector PDFs">
+              <span class="mode-name">PDF Vector</span>
+              <span class="mode-desc">Exact CAD paths</span>
+            </button>
+            <button class="mode-btn active" data-mode="centerline" id="modeCenterline" title="Zhang-Suen skeleton thinning for line art &amp; blueprints">
+              <span class="mode-name">Centerline</span>
+              <span class="mode-desc">Blueprints &amp; plans</span>
+            </button>
+            <button class="mode-btn" data-mode="contour" id="modeContour" title="Marching Squares outlines for filled shapes &amp; logos">
+              <span class="mode-name">Contour</span>
+              <span class="mode-desc">Outlines &amp; shapes</span>
+            </button>
+            <button class="mode-btn" data-mode="edge" id="modeEdge" title="Sobel gradient edge tracing for photos &amp; shaded scans">
+              <span class="mode-name">Edge Trace</span>
+              <span class="mode-desc">Photos &amp; scans</span>
+            </button>
+          </div>
+          <div id="detectionBanner" class="info-banner hidden"></div>
+        </section>
+
+        <!-- Section 2: Trace & Geometry Tuning -->
+        <section class="panel" id="rasterTuningPanel">
+          <div class="panel-header">
+            <h2>Trace &amp; Cleanup</h2>
+            <button id="btnResetParams" class="btn-link">Reset</button>
+          </div>
+
+          <div class="control-row checkbox-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkAutoThreshold" checked />
+              <span>Auto Threshold (Otsu)</span>
+            </label>
+            <span id="valThreshold" class="value-chip">Auto</span>
+          </div>
+
+          <div class="control-row">
+            <input type="range" id="rngThreshold" min="10" max="245" value="160" disabled />
+          </div>
+
+          <div class="control-row checkbox-row">
+            <label class="checkbox-label" title="Enable for white lines on dark/blue backgrounds">
+              <input type="checkbox" id="chkInvert" />
+              <span>Invert Colors (Dark Blueprint)</span>
+            </label>
+          </div>
+
+          <div class="control-row">
+            <div class="label-split">
+              <label for="rngSimplify">Curve Simplification (RDP)</label>
+              <span id="valSimplify" class="value-chip">1.5 px</span>
+            </div>
+            <input type="range" id="rngSimplify" min="0.2" max="6.0" step="0.1" value="1.5" />
+          </div>
+
+          <div class="control-row">
+            <div class="label-split">
+              <label for="rngMinLength">Filter Tiny Specks (Min Length)</label>
+              <span id="valMinLength" class="value-chip">6 px</span>
+            </div>
+            <input type="range" id="rngMinLength" min="2" max="40" step="1" value="6" />
+          </div>
+
+          <div class="control-row">
+            <div class="label-split">
+              <label for="rngDespeckle">Despeckle Passes</label>
+              <span id="valDespeckle" class="value-chip">1</span>
+            </div>
+            <input type="range" id="rngDespeckle" min="0" max="3" step="1" value="1" />
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="control-row checkbox-row">
+            <label class="checkbox-label" title="Straighten nearly horizontal/vertical lines to exact 0°/90° CAD angles">
+              <input type="checkbox" id="chkOrthoSnap" />
+              <span>Ortho Snap (0&deg; / 90&deg;)</span>
+            </label>
+            <label class="checkbox-label compact">
+              <input type="checkbox" id="chkOrtho45" disabled />
+              <span>+45&deg;</span>
+            </label>
+          </div>
+
+          <div class="control-row" id="orthoAngleRow">
+            <div class="label-split">
+              <label for="rngOrthoAngle">Snap Angle Tolerance</label>
+              <span id="valOrthoAngle" class="value-chip">6&deg;</span>
+            </div>
+            <input type="range" id="rngOrthoAngle" min="1" max="15" step="1" value="6" disabled />
+          </div>
+        </section>
+
+        <!-- Section 2B: PDF Vector Specific Options -->
+        <section class="panel hidden" id="pdfVectorPanel">
+          <div class="panel-header">
+            <h2>PDF Vector Extraction</h2>
+          </div>
+          <div class="control-row checkbox-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkIncludeText" checked />
+              <span>Extract Text as DXF TEXT</span>
+            </label>
+          </div>
+          <div class="control-row">
+            <div class="label-split">
+              <label for="rngCurveSegs">Bezier Curve Precision</label>
+              <span id="valCurveSegs" class="value-chip">12 segs</span>
+            </div>
+            <input type="range" id="rngCurveSegs" min="4" max="32" step="2" value="12" />
+          </div>
+          <p class="hint-text">
+            Vector paths are read directly from the PDF geometry stream with zero pixel loss. Switch to <strong>Centerline</strong> or <strong>Contour</strong> if your PDF is a flat scan.
+          </p>
+        </section>
+
+        <!-- Section 3: Scale & Real-World Calibration -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Scale &amp; CAD Units</h2>
+          </div>
+
+          <div class="control-row inline-field">
+            <label for="selUnits">CAD Units</label>
+            <select id="selUnits">
+              <option value="mm" selected>Millimeters (mm)</option>
+              <option value="cm">Centimeters (cm)</option>
+              <option value="m">Meters (m)</option>
+              <option value="in">Inches (in)</option>
+              <option value="ft">Feet (ft)</option>
+            </select>
+          </div>
+
+          <div class="control-row inline-field">
+            <label for="numScale">Scale (units / px)</label>
+            <input type="number" id="numScale" value="1.0000" step="0.05" min="0.0001" />
+          </div>
+
+          <div class="control-row">
+            <button id="btnCalibrate" class="btn btn-accent full-width" disabled>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M2 12h20M6 8v8M18 8v8"></path>
+              </svg>
+              2-Point Scale Calibration
+            </button>
+          </div>
+
+          <div id="calibrationBox" class="calibration-box hidden">
+            <p id="calibrationInstruction">Click Point 1 on a known dimension in the drawing.</p>
+            <div id="calibrationInputGroup" class="calibration-input-group hidden">
+              <input type="number" id="calRealDist" placeholder="e.g. 3000" step="any" min="0.001" />
+              <span id="calUnitSuffix" class="unit-suffix">mm</span>
+              <button id="btnApplyCal" class="btn btn-primary btn-sm">Apply</button>
+            </div>
+            <button id="btnCancelCal" class="btn-link">Cancel</button>
+          </div>
+
+          <div class="dim-summary">
+            <span>Output Size:</span>
+            <strong id="outputDimLabel">&mdash;</strong>
+          </div>
+        </section>
+
+        <!-- Section 4: AutoCAD Layers & DXF Settings -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>AutoCAD DXF &amp; Layers</h2>
+          </div>
+
+          <div class="control-row inline-field">
+            <label for="selEntityMode">Entities</label>
+            <select id="selEntityMode">
+              <option value="polyline" selected>Polylines (Recommended)</option>
+              <option value="line">Exploded Lines (CAM/CNC)</option>
+            </select>
+          </div>
+
+          <div class="control-row checkbox-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkOriginZero" checked />
+              <span>Align Bottom-Left to (0, 0)</span>
+            </label>
+          </div>
+
+          <div class="control-row checkbox-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkIncludeFrame" />
+              <span>Include Border Frame Layer</span>
+            </label>
+          </div>
+
+          <div class="layer-list-header">Active CAD Layers</div>
+          <div id="layerList" class="layer-list">
+            <div class="empty-layers">Load a file to inspect layers</div>
+          </div>
+
+          <div class="cad-note">
+            <strong>AutoCAD Tip:</strong> Exports universal AutoCAD R12 DXF. Open directly in AutoCAD, LibreCAD, QCAD, Fusion 360, or Rhino (use <em>Save As &rarr; .DWG</em> inside AutoCAD if needed).
+          </div>
+        </section>
+      </aside>
+
+      <!-- Center CAD Viewport -->
+      <main class="viewport-area">
+        <!-- Floating Viewport Controls -->
+        <div id="viewportToolbar" class="viewport-toolbar hidden">
+          <div class="segmented" id="viewModeGroup">
+            <button class="seg-btn active" data-view="overlay">Overlay</button>
+            <button class="seg-btn" data-view="cad">CAD Only</button>
+            <button class="seg-btn" data-view="original">Original</button>
+          </div>
+
+          <div class="toolbar-divider"></div>
+
+          <div class="opacity-control" title="Original image underlay opacity">
+            <span>Underlay</span>
+            <input type="range" id="rngOpacity" min="0" max="100" value="35" />
+          </div>
+
+          <div class="toolbar-divider"></div>
+
+          <div class="zoom-controls">
+            <button id="btnZoomOut" class="btn-icon" title="Zoom Out (-)">&minus;</button>
+            <span id="zoomLabel" class="zoom-label">100%</span>
+            <button id="btnZoomIn" class="btn-icon" title="Zoom In (+)">+</button>
+            <button id="btnFitView" class="btn-icon text-btn" title="Fit to View (F)">Fit</button>
+            <button id="btnToggleGrid" class="btn-icon text-btn active" title="Toggle CAD Grid (G)">Grid</button>
+          </div>
+        </div>
+
+        <!-- Interactive CAD Canvas -->
+        <div id="canvasContainer" class="canvas-container">
+          <canvas id="cadCanvas"></canvas>
+
+          <!-- Empty State Dropzone -->
+          <div id="dropOverlay" class="drop-overlay">
+            <div class="drop-card">
+              <div class="drop-icon">
+                <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <path d="M8 15h8M8 11h3M12 11v8"></path>
+                </svg>
+              </div>
+              <h1>Convert PDF &amp; JPG to AutoCAD DXF</h1>
+              <p class="drop-subtitle">
+                Drop a <strong>PDF</strong> (vector or scanned), <strong>JPG</strong>, or <strong>PNG</strong> blueprint here.<br />
+                Everything runs locally in your browser &mdash; files never leave your machine.
+              </p>
+
+              <div class="drop-actions">
+                <button id="btnDropBrowse" class="btn btn-primary btn-lg">
+                  Choose PDF / Image File
+                </button>
+              </div>
+
+              <div class="sample-section">
+                <span class="sample-label">Or test immediately with a built-in drawing:</span>
+                <div class="sample-buttons">
+                  <button id="btnSampleFloorPlan" class="sample-btn">
+                    <span class="sample-title">Architectural Floor Plan</span>
+                    <span class="sample-meta">Walls, doors, rooms &amp; dimensions</span>
+                  </button>
+                  <button id="btnSampleFlange" class="sample-btn">
+                    <span class="sample-title">Mechanical Flange Part</span>
+                    <span class="sample-meta">Bolt holes, centerlines &amp; fillets</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Processing Spinner Overlay -->
+          <div id="loadingOverlay" class="loading-overlay hidden">
+            <div class="spinner"></div>
+            <div id="loadingText" class="loading-text">Vectorizing drawing...</div>
+          </div>
+        </div>
+
+        <!-- Bottom CAD Status Bar -->
+        <footer class="statusbar">
+          <div class="status-left">
+            <span class="status-item">
+              <span class="status-key">COORD</span>
+              <span id="statusCoord" class="mono">X: 0.00  Y: 0.00</span>
+            </span>
+            <span class="status-sep">|</span>
+            <span class="status-item">
+              <span class="status-key">POLYLINES</span>
+              <span id="statusPolylines" class="mono">0</span>
+            </span>
+            <span class="status-item">
+              <span class="status-key">SEGMENTS</span>
+              <span id="statusSegments" class="mono">0</span>
+            </span>
+            <span class="status-item">
+              <span class="status-key">TEXT</span>
+              <span id="statusTexts" class="mono">0</span>
+            </span>
+          </div>
+          <div class="status-right">
+            <span id="statusTime" class="mono muted">Ready</span>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+</body>
+</html>
