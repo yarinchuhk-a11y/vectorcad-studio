@@ -25,6 +25,7 @@
 
     // Vectorization settings
     mode: 'centerline',     // 'pdf-vector' | 'centerline' | 'contour' | 'edge'
+    userOverrodeMode: false,
     autoThreshold: true,
     threshold: 160,
     invert: false,
@@ -253,6 +254,7 @@
       state.pdfSessionId++;
       const sessionId = state.pdfSessionId;
       state.sourceType = 'pdf';
+      state.userOverrodeMode = false;
       state.fileName = displayName || 'document.pdf';
       state.pdfDoc = pdfDoc;
       state.pdfPageCount = pdfDoc.numPages;
@@ -329,7 +331,7 @@
 
       card.addEventListener('click', () => {
         if (state.pdfPageNum !== p) {
-          loadPdfPage(p, false);
+          loadPdfPage(p, !state.userOverrodeMode);
         }
       });
 
@@ -391,7 +393,7 @@
     p = Math.max(1, Math.min(state.pdfPageCount, p));
     dom.pdfPageInput.value = String(p);
     if (p !== state.pdfPageNum) {
-      loadPdfPage(p, false);
+      loadPdfPage(p, !state.userOverrodeMode);
     }
   }
 
@@ -408,7 +410,7 @@
         activeCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
 
-      const rendered = await window.CADPdfExtractor.renderPageToCanvas(state.pdfDoc, pageNum, 2.0);
+      const rendered = await window.CADPdfExtractor.renderPageToCanvas(state.pdfDoc, pageNum, 2.5);
       state.sourceCanvas = rendered.canvas;
       state.currentPdfPage = rendered.page;
       state.currentPdfViewport = rendered.viewport;
@@ -433,8 +435,9 @@
           setMode('centerline', false);
           dom.detectionBanner.classList.remove('hidden');
           dom.detectionBanner.classList.add('warn');
-          dom.detectionBanner.innerHTML =
-            `<strong>Scanned/Raster PDF detected:</strong> Switched to Centerline Raster Tracing.`;
+          dom.detectionBanner.innerHTML = vec.isHybridPdf
+            ? `<strong>Scanned / Hybrid PDF detected (Page ${pageNum}):</strong> Drawing is an embedded raster image with PDF markup &mdash; switched to Centerline Raster Trace.`
+            : `<strong>Scanned / Raster PDF detected (Page ${pageNum}):</strong> Switched to Centerline Raster Trace.`;
         }
       } else if (state.mode === 'pdf-vector') {
         dom.detectionBanner.classList.remove('hidden', 'warn');
@@ -945,7 +948,7 @@
         if (pageNum === state.pdfPageNum && state.result) {
           pageResult = state.result;
         } else {
-          const rendered = await window.CADPdfExtractor.renderPageToCanvas(state.pdfDoc, pageNum, 2.0);
+          const rendered = await window.CADPdfExtractor.renderPageToCanvas(state.pdfDoc, pageNum, 2.5);
           if (state.mode === 'pdf-vector') {
             pageResult = await window.CADPdfExtractor.extractVectorsFromPage(
               rendered.page,
@@ -1034,10 +1037,10 @@
 
     // PDF pagination & page selector
     dom.btnPrevPage.addEventListener('click', () => {
-      if (state.pdfPageNum > 1) loadPdfPage(state.pdfPageNum - 1, false);
+      if (state.pdfPageNum > 1) loadPdfPage(state.pdfPageNum - 1, !state.userOverrodeMode);
     });
     dom.btnNextPage.addEventListener('click', () => {
-      if (state.pdfPageNum < state.pdfPageCount) loadPdfPage(state.pdfPageNum + 1, false);
+      if (state.pdfPageNum < state.pdfPageCount) loadPdfPage(state.pdfPageNum + 1, !state.userOverrodeMode);
     });
     dom.pdfPageInput.addEventListener('change', () => {
       jumpToPdfPage(dom.pdfPageInput.value);
@@ -1081,7 +1084,10 @@
     // Mode buttons
     dom.modeSelector.querySelectorAll('.mode-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        if (!btn.disabled) setMode(btn.dataset.mode, true);
+        if (!btn.disabled) {
+          state.userOverrodeMode = true;
+          setMode(btn.dataset.mode, true);
+        }
       });
     });
 

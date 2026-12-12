@@ -70,8 +70,8 @@ window.CADPdfExtractor = (function () {
     const scale = renderScale || 2.0;
     const viewport = page.getViewport({ scale });
 
-    // Cap extreme canvas sizes so browser memory stays smooth
-    const maxDim = 3200;
+    // Cap extreme canvas sizes so browser memory & thinning stay snappy
+    const maxDim = 2600;
     let effectiveScale = scale;
     if (viewport.width > maxDim || viewport.height > maxDim) {
       effectiveScale = scale * Math.min(maxDim / viewport.width, maxDim / viewport.height);
@@ -245,6 +245,13 @@ window.CADPdfExtractor = (function () {
         if (stack.length > 0) ctm = stack.pop();
       } else if (fn === OPS.transform) {
         ctm = mulMat(ctm, args);
+      } else if (fn === OPS.paintFormXObjectBegin) {
+        stack.push(ctm.slice());
+        if (args && Array.isArray(args[0]) && args[0].length === 6) {
+          ctm = mulMat(ctm, args[0]);
+        }
+      } else if (fn === OPS.paintFormXObjectEnd) {
+        if (stack.length > 0) ctm = stack.pop();
       } else if (fn === OPS.constructPath) {
         const subOps = args[0] || [];
         const coords = args[1] || [];
@@ -314,8 +321,12 @@ window.CADPdfExtractor = (function () {
       segmentCount += pl.closed ? pl.points.length : Math.max(0, pl.points.length - 1);
     }
 
-    // Heuristic: is this a true vector PDF or a scanned raster PDF?
-    const isVectorPdf = polylines.length >= 6 || (polylines.length >= 2 && rasterImageCount === 0);
+    // Heuristic: distinguish true Vector PDFs from Scanned or Annotated Hybrid PDFs.
+    // Many engineering PDFs are scanned/raster blueprints with a few PDF review markups on top.
+    const isVectorPdf = rasterImageCount === 0
+      ? polylines.length >= 2
+      : polylines.length >= 50;
+    const isHybridPdf = rasterImageCount > 0 && !isVectorPdf && (polylines.length > 0 || texts.length > 0);
 
     return {
       polylines,
@@ -323,6 +334,7 @@ window.CADPdfExtractor = (function () {
       width: viewport.width,
       height: viewport.height,
       isVectorPdf,
+      isHybridPdf,
       rasterImageCount,
       stats: {
         polylineCount: polylines.length,
