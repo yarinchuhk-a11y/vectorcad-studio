@@ -332,9 +332,57 @@ window.CADPdfExtractor = (function () {
     };
   }
 
+  /**
+   * Render a lightweight thumbnail image data URL for a PDF page
+   */
+  async function renderThumbnail(pdfDoc, pageNumber, maxWidth) {
+    const page = await pdfDoc.getPage(pageNumber);
+    const baseViewport = page.getViewport({ scale: 1.0 });
+    const targetW = maxWidth || 128;
+    const scale = Math.min(targetW / baseViewport.width, (targetW * 1.4) / baseViewport.height);
+    const viewport = page.getViewport({ scale: Math.max(0.08, scale) });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    return canvas.toDataURL('image/jpeg', 0.82);
+  }
+
+  /**
+   * Parse user page selection strings like "1, 3-5, 8" into sorted unique 1-based page numbers
+   */
+  function parsePageSelection(expr, totalPages) {
+    const pages = new Set();
+    const parts = String(expr || '').split(',');
+    for (const raw of parts) {
+      const token = raw.trim();
+      if (!token) continue;
+      const rangeMatch = token.match(/^(\d+)\s*-\s*(\d+)$/);
+      if (rangeMatch) {
+        let a = parseInt(rangeMatch[1], 10);
+        let b = parseInt(rangeMatch[2], 10);
+        if (a > b) [a, b] = [b, a];
+        for (let p = Math.max(1, a); p <= Math.min(totalPages, b); p++) {
+          pages.add(p);
+        }
+      } else if (/^\d+$/.test(token)) {
+        const p = parseInt(token, 10);
+        if (p >= 1 && p <= totalPages) pages.add(p);
+      }
+    }
+    return Array.from(pages).sort((a, b) => a - b);
+  }
+
   return {
     loadPdfDocument,
     renderPageToCanvas,
+    renderThumbnail,
+    parsePageSelection,
     extractVectorsFromPage
   };
 })();

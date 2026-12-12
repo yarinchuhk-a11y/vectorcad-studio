@@ -17,6 +17,8 @@
     pdfDoc: null,
     pdfPageNum: 1,
     pdfPageCount: 1,
+    pdfSelectedPages: new Set([1]),
+    pdfSessionId: 0,
     currentPdfPage: null,
     currentPdfViewport: null,
     cachedPdfVectors: null,
@@ -73,7 +75,10 @@
   function cacheDom() {
     const ids = [
       'fileInput', 'btnOpenFile', 'btnDropBrowse', 'fileBadge', 'fileNameLabel', 'fileTypeTag',
-      'pdfPageNav', 'btnPrevPage', 'btnNextPage', 'pdfPageLabel',
+      'pdfPageNav', 'btnPrevPage', 'btnNextPage', 'pdfPageInput', 'pdfPageTotalLabel',
+      'pdfPagesPanel', 'pdfTotalBadge', 'selPdfPage', 'pdfThumbGrid', 'pdfBatchControls',
+      'pdfRangeInput', 'btnApplyPageRange', 'btnSelectAllPages', 'btnSelectCurrentPage',
+      'pdfSelectedCount', 'btnBatchExportDxf',
       'btnExportDxf', 'btnExportSvg',
       'modeSelector', 'modePdfVector', 'modeCenterline', 'modeContour', 'modeEdge',
       'detectionBanner', 'rasterTuningPanel', 'pdfVectorPanel', 'btnResetParams',
@@ -88,7 +93,7 @@
       'viewportToolbar', 'viewModeGroup', 'rngOpacity',
       'btnZoomOut', 'btnZoomIn', 'btnFitView', 'btnToggleGrid', 'zoomLabel',
       'canvasContainer', 'cadCanvas', 'dropOverlay', 'loadingOverlay', 'loadingText',
-      'btnSampleFloorPlan', 'btnSampleFlange',
+      'btnSamplePdf', 'btnSampleFloorPlan', 'btnSampleFlange',
       'statusCoord', 'statusPolylines', 'statusSegments', 'statusTexts', 'statusTime', 'toast'
     ];
     ids.forEach(id => { dom[id] = $(id); });
@@ -208,7 +213,9 @@
       state.height = h;
 
       dom.fileTypeTag.textContent = (file.name.split('.').pop() || 'IMG').toUpperCase();
+      state.pdfSessionId++;
       dom.pdfPageNav.classList.add('hidden');
+      dom.pdfPagesPanel.classList.add('hidden');
       dom.modePdfVector.disabled = true;
       dom.detectionBanner.classList.add('hidden');
 
@@ -230,17 +237,36 @@
     setLoading(true, 'Parsing PDF document...');
     try {
       const arrayBuffer = await file.arrayBuffer();
+      await loadPdfArrayBuffer(arrayBuffer, file.name);
+    } catch (err) {
+      console.error(err);
+      showToast(err.message || 'Failed to open PDF file', true);
+      setLoading(false);
+    }
+  }
+
+  async function loadPdfArrayBuffer(arrayBuffer, displayName) {
+    setLoading(true, 'Parsing PDF document...');
+    try {
       const pdfDoc = await window.CADPdfExtractor.loadPdfDocument(arrayBuffer);
 
+      state.pdfSessionId++;
+      const sessionId = state.pdfSessionId;
       state.sourceType = 'pdf';
+      state.fileName = displayName || 'document.pdf';
       state.pdfDoc = pdfDoc;
       state.pdfPageCount = pdfDoc.numPages;
       state.pdfPageNum = 1;
+      state.pdfSelectedPages = new Set([1]);
 
+      dom.fileNameLabel.textContent = state.fileName;
       dom.fileTypeTag.textContent = 'PDF';
-      dom.pdfPageNav.classList.toggle('hidden', pdfDoc.numPages <= 1);
+      dom.fileBadge.classList.remove('hidden');
+      dom.pdfPageNav.classList.remove('hidden');
+      dom.pdfPagesPanel.classList.remove('hidden');
       dom.modePdfVector.disabled = false;
 
+      buildPdfPageSelectorUI(pdfDoc, sessionId);
       await loadPdfPage(1, true);
     } catch (err) {
       console.error(err);
@@ -249,14 +275,138 @@
     }
   }
 
+  function buildPdfPageSelectorUI(pdfDoc, sessionId) {
+    const count = pdfDoc.numPages;
+    dom.pdfPageInput.min = '1';
+    dom.pdfPageInput.max = String(count);
+    dom.pdfPageInput.value = '1';
+    dom.pdfPageTotalLabel.textContent = `/ ${count}`;
+    dom.pdfTotalBadge.textContent = count === 1 ? '1 page' : `${count} pages`;
+    dom.pdfBatchControls.classList.toggle('hidden', count <= 1);
+    dom.pdfRangeInput.value = '';
+
+    // Populate Active Page dropdown
+    dom.selPdfPage.innerHTML = '';
+    for (let p = 1; p <= count; p++) {
+      const opt = document.createElement('option');
+      opt.value = String(p);
+      opt.textContent = `Page ${p} of ${count}`;
+      dom.selPdfPage.appendChild(opt);
+    }
+
+    // Build visual thumbnail cards
+    dom.pdfThumbGrid.innerHTML = '';
+    for (let p = 1; p <= count; p++) {
+      const card = document.createElement('div');
+      card.className = 'pdf-thumb-card' + (p === 1 ? ' active' : '');
+      card.dataset.page = String(p);
+      card.title = `Click to view & convert Page ${p}`;
+
+      const checkWrap = count > 1
+        ? `<label class="pdf-thumb-check" title="Include Page ${p} in batch DXF export"><input type="checkbox" data-check-page="${p}" ${state.pdfSelectedPages.has(p) ? 'checked' : ''} /></label>`
+        : '';
+
+      card.innerHTML = `
+        ${checkWrap}
+        <div class="pdf-thumb-img-wrap" id="pdfThumbWrap_${p}">
+          <span class="pdf-thumb-placeholder">P${p}</span>
+        </div>
+        <div class="pdf-thumb-footer">
+          <span>Page ${p}</span>
+        </div>
+      `;
+
+      // Prevent checkbox click from triggering card page switch
+      const chk = card.querySelector('input[type="checkbox"]');
+      if (chk) {
+        chk.addEventListener('click', (e) => e.stopPropagation());
+        chk.addEventListener('change', () => {
+          if (chk.checked) state.pdfSelectedPages.add(p);
+          else state.pdfSelectedPages.delete(p);
+          syncPdfPageSelectionUI();
+        });
+      }
+
+      card.addEventListener('click', () => {
+        if (state.pdfPageNum !== p) {
+          loadPdfPage(p, false);
+        }
+      });
+
+      dom.pdfThumbGrid.appendChild(card);
+    }
+
+    syncPdfPageSelectionUI();
+    renderThumbnailsAsync(pdfDoc, sessionId);
+  }
+
+  async function renderThumbnailsAsync(pdfDoc, sessionId) {
+    const count = pdfDoc.numPages;
+    for (let p = 1; p <= count; p++) {
+      if (state.pdfSessionId !== sessionId) return;
+      try {
+        const dataUrl = await window.CADPdfExtractor.renderThumbnail(pdfDoc, p, 128);
+        if (state.pdfSessionId !== sessionId) return;
+        const wrap = document.getElementById(`pdfThumbWrap_${p}`);
+        if (wrap) {
+          wrap.innerHTML = `<img src="${dataUrl}" alt="Page ${p}" />`;
+        }
+      } catch (err) {
+        console.warn(`Thumbnail render skipped for page ${p}:`, err);
+      }
+      // Yield briefly to keep UI interactive
+      await new Promise(r => setTimeout(r, 10));
+    }
+  }
+
+  function syncPdfPageSelectionUI() {
+    if (state.sourceType !== 'pdf') return;
+    dom.pdfPageInput.value = String(state.pdfPageNum);
+    dom.selPdfPage.value = String(state.pdfPageNum);
+    dom.btnPrevPage.disabled = state.pdfPageNum <= 1;
+    dom.btnNextPage.disabled = state.pdfPageNum >= state.pdfPageCount;
+
+    dom.pdfThumbGrid.querySelectorAll('.pdf-thumb-card').forEach(card => {
+      const p = parseInt(card.dataset.page, 10);
+      card.classList.toggle('active', p === state.pdfPageNum);
+      const chk = card.querySelector('input[type="checkbox"]');
+      if (chk) chk.checked = state.pdfSelectedPages.has(p);
+    });
+
+    const selectedCount = state.pdfSelectedPages.size;
+    dom.pdfSelectedCount.textContent = `${selectedCount} selected`;
+    dom.btnBatchExportDxf.disabled = selectedCount === 0;
+    dom.btnBatchExportDxf.textContent = selectedCount > 0
+      ? `Download ${selectedCount} Selected Page${selectedCount > 1 ? 's' : ''} (.DXF)`
+      : 'Select Pages to Download (.DXF)';
+  }
+
+  function jumpToPdfPage(rawPage) {
+    if (state.sourceType !== 'pdf' || !state.pdfDoc) return;
+    let p = parseInt(rawPage, 10);
+    if (!isFinite(p)) {
+      dom.pdfPageInput.value = String(state.pdfPageNum);
+      return;
+    }
+    p = Math.max(1, Math.min(state.pdfPageCount, p));
+    dom.pdfPageInput.value = String(p);
+    if (p !== state.pdfPageNum) {
+      loadPdfPage(p, false);
+    }
+  }
+
   async function loadPdfPage(pageNum, autoDetectMode) {
     if (!state.pdfDoc) return;
     setLoading(true, `Rendering & analyzing PDF page ${pageNum}...`);
     try {
       state.pdfPageNum = pageNum;
-      dom.pdfPageLabel.textContent = `Page ${pageNum} / ${state.pdfPageCount}`;
-      dom.btnPrevPage.disabled = pageNum <= 1;
-      dom.btnNextPage.disabled = pageNum >= state.pdfPageCount;
+      syncPdfPageSelectionUI();
+
+      // Scroll active thumbnail into view gently
+      const activeCard = dom.pdfThumbGrid.querySelector(`.pdf-thumb-card[data-page="${pageNum}"]`);
+      if (activeCard && activeCard.scrollIntoView) {
+        activeCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
 
       const rendered = await window.CADPdfExtractor.renderPageToCanvas(state.pdfDoc, pageNum, 2.0);
       state.sourceCanvas = rendered.canvas;
@@ -278,7 +428,7 @@
           setMode('pdf-vector', false);
           dom.detectionBanner.classList.remove('hidden', 'warn');
           dom.detectionBanner.innerHTML =
-            `<strong>Vector PDF detected:</strong> Extracted ${vec.stats.polylineCount} exact CAD paths and ${vec.stats.textCount} text labels.`;
+            `<strong>Vector PDF detected (Page ${pageNum}):</strong> Extracted ${vec.stats.polylineCount} exact CAD paths and ${vec.stats.textCount} text labels.`;
         } else {
           setMode('centerline', false);
           dom.detectionBanner.classList.remove('hidden');
@@ -286,6 +436,10 @@
           dom.detectionBanner.innerHTML =
             `<strong>Scanned/Raster PDF detected:</strong> Switched to Centerline Raster Tracing.`;
         }
+      } else if (state.mode === 'pdf-vector') {
+        dom.detectionBanner.classList.remove('hidden', 'warn');
+        dom.detectionBanner.innerHTML =
+          `<strong>Page ${pageNum} of ${state.pdfPageCount}:</strong> Extracted ${vec.stats.polylineCount} exact CAD paths and ${vec.stats.textCount} text labels.`;
       }
 
       onSourceReady();
@@ -298,12 +452,24 @@
     }
   }
 
-  function loadBuiltInSample(kind) {
+  async function loadBuiltInSample(kind) {
     cancelCalibration();
+    if (kind === 'pdf') {
+      const pdfSample = window.CADSamples.createMultiPageSamplePdf();
+      state.scale = 1.0;
+      state.units = 'mm';
+      dom.selUnits.value = state.units;
+      dom.numScale.value = state.scale.toFixed(4);
+      dom.calUnitSuffix.textContent = state.units;
+      await loadPdfArrayBuffer(pdfSample.bytes, pdfSample.name);
+      return;
+    }
+
     const sample = kind === 'flange'
       ? window.CADSamples.createMechanicalFlange()
       : window.CADSamples.createArchitecturalFloorPlan();
 
+    state.pdfSessionId++;
     state.sourceType = 'sample';
     state.pdfDoc = null;
     state.fileName = sample.name;
@@ -317,6 +483,7 @@
     dom.fileTypeTag.textContent = 'SAMPLE';
     dom.fileBadge.classList.remove('hidden');
     dom.pdfPageNav.classList.add('hidden');
+    dom.pdfPagesPanel.classList.add('hidden');
     dom.modePdfVector.disabled = true;
     dom.selUnits.value = state.units;
     dom.numScale.value = state.scale.toFixed(4);
@@ -758,6 +925,75 @@
     showToast(`Downloaded SVG file: ${fname}`);
   }
 
+  async function exportSelectedPdfPagesDxf() {
+    if (state.sourceType !== 'pdf' || !state.pdfDoc) return;
+    const pages = Array.from(state.pdfSelectedPages).sort((a, b) => a - b);
+    if (pages.length === 0) {
+      showToast('Select at least one PDF page to export.', true);
+      return;
+    }
+
+    const base = (state.fileName || 'drawing').replace(/\.[^.]+$/, '');
+    setLoading(true, `Exporting ${pages.length} selected PDF page(s)...`);
+
+    try {
+      for (let i = 0; i < pages.length; i++) {
+        const pageNum = pages[i];
+        setLoading(true, `Converting Page ${pageNum} (${i + 1} of ${pages.length})...`);
+
+        let pageResult;
+        if (pageNum === state.pdfPageNum && state.result) {
+          pageResult = state.result;
+        } else {
+          const rendered = await window.CADPdfExtractor.renderPageToCanvas(state.pdfDoc, pageNum, 2.0);
+          if (state.mode === 'pdf-vector') {
+            pageResult = await window.CADPdfExtractor.extractVectorsFromPage(
+              rendered.page,
+              rendered.viewport,
+              { curveSegments: state.curveSegments, includeText: state.includeText }
+            );
+          } else {
+            const sCtx = rendered.canvas.getContext('2d', { willReadFrequently: true });
+            const imgData = sCtx.getImageData(0, 0, rendered.width, rendered.height);
+            pageResult = window.CADRasterTracer.traceImageData(imgData, {
+              mode: state.mode,
+              autoThreshold: state.autoThreshold,
+              threshold: state.threshold,
+              invert: state.invert,
+              despeckle: state.despeckle,
+              simplify: state.simplify,
+              minLength: state.minLength,
+              orthoSnap: state.orthoSnap,
+              orthoAngle: state.orthoAngle,
+              ortho45: state.ortho45
+            });
+          }
+        }
+
+        const dxfContent = window.CADDxfExporter.generateDxfR12(pageResult, {
+          units: state.units,
+          entityMode: state.entityMode,
+          scale: state.scale,
+          originBottomLeft: state.originZero,
+          visibleLayers: state.visibleLayers,
+          includeFrame: state.includeFrame
+        });
+
+        downloadBlob(dxfContent, 'application/dxf', `${base}_page${pageNum}.dxf`);
+        // Brief pause between downloads so browser does not throttle multiple files
+        if (i < pages.length - 1) {
+          await new Promise(r => setTimeout(r, 250));
+        }
+      }
+      showToast(`Downloaded ${pages.length} AutoCAD DXF file${pages.length > 1 ? 's' : ''}!`);
+    } catch (err) {
+      console.error(err);
+      showToast('Batch export error: ' + err.message, true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   // ---- Event Wiring ----
 
   function bindEvents() {
@@ -792,16 +1028,55 @@
     });
 
     // Built-in samples
+    dom.btnSamplePdf.addEventListener('click', () => loadBuiltInSample('pdf'));
     dom.btnSampleFloorPlan.addEventListener('click', () => loadBuiltInSample('floorplan'));
     dom.btnSampleFlange.addEventListener('click', () => loadBuiltInSample('flange'));
 
-    // PDF pagination
+    // PDF pagination & page selector
     dom.btnPrevPage.addEventListener('click', () => {
       if (state.pdfPageNum > 1) loadPdfPage(state.pdfPageNum - 1, false);
     });
     dom.btnNextPage.addEventListener('click', () => {
       if (state.pdfPageNum < state.pdfPageCount) loadPdfPage(state.pdfPageNum + 1, false);
     });
+    dom.pdfPageInput.addEventListener('change', () => {
+      jumpToPdfPage(dom.pdfPageInput.value);
+    });
+    dom.pdfPageInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        jumpToPdfPage(dom.pdfPageInput.value);
+        dom.pdfPageInput.blur();
+      }
+    });
+    dom.selPdfPage.addEventListener('change', () => {
+      jumpToPdfPage(dom.selPdfPage.value);
+    });
+    dom.btnSelectAllPages.addEventListener('click', () => {
+      state.pdfSelectedPages.clear();
+      for (let p = 1; p <= state.pdfPageCount; p++) state.pdfSelectedPages.add(p);
+      syncPdfPageSelectionUI();
+    });
+    dom.btnSelectCurrentPage.addEventListener('click', () => {
+      state.pdfSelectedPages = new Set([state.pdfPageNum]);
+      syncPdfPageSelectionUI();
+    });
+    dom.btnApplyPageRange.addEventListener('click', () => {
+      const parsed = window.CADPdfExtractor.parsePageSelection(dom.pdfRangeInput.value, state.pdfPageCount);
+      if (parsed.length === 0) {
+        showToast(`Enter valid pages between 1 and ${state.pdfPageCount} (e.g. 1, 2-3).`, true);
+        return;
+      }
+      state.pdfSelectedPages = new Set(parsed);
+      syncPdfPageSelectionUI();
+      if (!parsed.includes(state.pdfPageNum)) {
+        loadPdfPage(parsed[0], false);
+      }
+      showToast(`Selected pages: ${parsed.join(', ')}`);
+    });
+    dom.pdfRangeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') dom.btnApplyPageRange.click();
+    });
+    dom.btnBatchExportDxf.addEventListener('click', exportSelectedPdfPagesDxf);
 
     // Mode buttons
     dom.modeSelector.querySelectorAll('.mode-btn').forEach(btn => {

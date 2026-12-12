@@ -51,7 +51,9 @@
 
         <div id="pdfPageNav" class="pdf-nav hidden">
           <button id="btnPrevPage" class="btn-icon" title="Previous Page">&lsaquo;</button>
-          <span id="pdfPageLabel" class="pdf-page-label">Page 1 / 1</span>
+          <span class="pdf-page-prefix">Page</span>
+          <input id="pdfPageInput" class="pdf-page-input" type="number" min="1" max="1" value="1" title="Type page number and press Enter" />
+          <span id="pdfPageTotalLabel" class="pdf-page-label">/ 1</span>
           <button id="btnNextPage" class="btn-icon" title="Next Page">&rsaquo;</button>
         </div>
       </div>
@@ -75,6 +77,37 @@
     <div class="workspace">
       <!-- Left Inspector Sidebar -->
       <aside class="sidebar">
+        <!-- Section 0: PDF Page Selector (shown when a PDF is loaded) -->
+        <section class="panel hidden" id="pdfPagesPanel">
+          <div class="panel-header">
+            <h2>PDF Page Selector</h2>
+            <span id="pdfTotalBadge" class="value-chip">1 page</span>
+          </div>
+
+          <div class="control-row inline-field">
+            <label for="selPdfPage">Active Page</label>
+            <select id="selPdfPage"></select>
+          </div>
+
+          <div id="pdfThumbGrid" class="pdf-thumb-grid"></div>
+
+          <div id="pdfBatchControls" class="pdf-batch-controls hidden">
+            <div class="pdf-range-row">
+              <input id="pdfRangeInput" type="text" placeholder="Pages e.g. 1, 3-5" title="Enter page numbers or ranges to select for batch DXF export" />
+              <button id="btnApplyPageRange" class="btn btn-secondary btn-sm">Select</button>
+            </div>
+            <div class="pdf-quick-select">
+              <button id="btnSelectAllPages" class="btn-link">Select All</button>
+              <span class="muted">&middot;</span>
+              <button id="btnSelectCurrentPage" class="btn-link">Current Only</button>
+              <span id="pdfSelectedCount" class="muted" style="margin-left:auto;">1 selected</span>
+            </div>
+            <button id="btnBatchExportDxf" class="btn btn-accent full-width">
+              Download Selected Pages (.DXF)
+            </button>
+          </div>
+        </section>
+
         <!-- Section 1: Vectorization Mode -->
         <section class="panel">
           <div class="panel-header">
@@ -338,14 +371,18 @@
 
               <div class="sample-section">
                 <span class="sample-label">Or test immediately with a built-in drawing:</span>
-                <div class="sample-buttons">
+                <div class="sample-buttons sample-buttons-3">
+                  <button id="btnSamplePdf" class="sample-btn sample-btn-highlight">
+                    <span class="sample-title">3-Page Vector PDF</span>
+                    <span class="sample-meta">Floor Plan, Elevation &amp; Detail</span>
+                  </button>
                   <button id="btnSampleFloorPlan" class="sample-btn">
                     <span class="sample-title">Architectural Floor Plan</span>
-                    <span class="sample-meta">Walls, doors, rooms &amp; dimensions</span>
+                    <span class="sample-meta">Raster walls, doors &amp; rooms</span>
                   </button>
                   <button id="btnSampleFlange" class="sample-btn">
                     <span class="sample-title">Mechanical Flange Part</span>
-                    <span class="sample-meta">Bolt holes, centerlines &amp; fillets</span>
+                    <span class="sample-meta">Bolt holes &amp; centerlines</span>
                   </button>
                 </div>
               </div>
